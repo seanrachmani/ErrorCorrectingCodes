@@ -6,15 +6,20 @@ from math import isqrt
 
 def evaluate(coefficients, x, q):
     """Evaluate one polynomial at one point, modulo q."""
+    # value = f(x)
     value = 0
+    #enumerate = power is the index, coefficient is the value we need to multiply in
+    # ** in python is power
     for power, coefficient in enumerate(coefficients):
         value += coefficient * (x ** power)
     return value % q
 
 
 def encode(message, points, q):
-    """One symbol for each point, in the given order."""
+    """Encode all points (evaluate accroding to the polynomial that we built from the message) ."""
+    #check that params fits to 2 ≤ k < n ≤ q, q is prime, distinct points.
     check_code(points, len(message), q)
+    #check that coefficients are in the fiels
     check_symbols(message, q)
     word = []
     for x in points:
@@ -46,22 +51,26 @@ def corrupt(word, errors, q, seed):
         received[i] = (received[i] + change) % q
     return received
 
-
+#check all the values are in modq field
 def check_symbols(values, q):
     for value in values:
         if not isinstance(value, int) or not 0 <= value < q:
             raise ValueError("Use integers from 0 through q-1")
 
-
+#check math requiremnts for params n,k,q etc.. 
 def check_code(points, k, q):
+    #check q is prime:
     if not isinstance(q, int) or q < 2:
         raise ValueError("q must be prime")
     for divisor in range(2, isqrt(q) + 1):
         if q % divisor == 0:
             raise ValueError("q must be prime")
+    #check 2 ≤ k < n ≤ q:
     if not isinstance(k, int) or not 2 <= k < len(points) <= q:
         raise ValueError("Require 2 <= k < n <= q")
+    #check the points are in the field
     check_symbols(points, q)
+    #Use distinct evaluation points
     if len(set(points)) != len(points):
         raise ValueError("Use distinct evaluation points")
 
