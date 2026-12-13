@@ -28,7 +28,7 @@ def encode(message, points, q):
 
 
 def hamming(u, v):
-    """Number of positions that differ."""
+    """Number of indices that differ in 2 words u&v."""
     if len(u) != len(v):
         raise ValueError("Words must have the same length")
     distance = 0
@@ -37,16 +37,24 @@ def hamming(u, v):
             distance += 1
     return distance
 
-
+# Randomly select distinct positions and add a nonzero
+# random value modulo q to each selected symbol.
+# errors = hamming(word, received)
 def corrupt(word, errors, q, seed):
     """Change exactly 'errors' distinct positions, leaving word intact."""
     check_symbols(word, q)
     if not isinstance(errors, int) or not 0 <= errors <= len(word):
         raise ValueError("Invalid number of errors")
     rng = random.Random(seed)
+    #create copy of word:
     received = list(word)
+    #range(len(word)) represents inidces 0,1,..,len-1
+    #sample randomly choose errors amount of different indices
     positions = rng.sample(range(len(word)), errors)
     for i in positions:
+        #randrange randomly choose integer from the range 1,..q-1
+        #The mathematical reason why this works is that if we add a number between 1 and q-1 
+        # and calculate modq, we will never obtain the original value.
         change = rng.randrange(1, q)  # Nonzero, so the symbol must change.
         received[i] = (received[i] + change) % q
     return received
@@ -74,11 +82,15 @@ def check_code(points, k, q):
     if len(set(points)) != len(points):
         raise ValueError("Use distinct evaluation points")
 
-
+#for decoders use
+#received is the word the accepting side accepted
+#t is decoding radius:The maximum number of errors we are willing to accept in the decoder(max dhamming)
 def check_input(received, points, k, q, t):
     check_code(points, k, q)
     check_symbols(received, q)
+    #both lists represents y, x coordinates of the same points accordingly
     if len(received) != len(points):
         raise ValueError("Each point needs one received symbol")
+    #by definition
     if not isinstance(t, int) or t < 0:
         raise ValueError("The radius must be a nonnegative integer")
