@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ריד–סולומון | מדריך מקיף לפרויקט</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f7f3;color:#172d3c;font:18px/1.65 Arial,sans-serif}
+main{width:min(92%,840px);margin:32px auto 60px}
+header{background:#133344;color:white;border-radius:18px;padding:32px}
+h1,h2,h3,p{margin:0 0 12px}
+h1{font-size:clamp(28px,5vw,42px);line-height:1.25}
+h2{font-size:25px;line-height:1.35}
+h3{font-size:19px;margin-top:22px}
+header small{color:#9de0d1}
+header p{margin:0;color:#e2edec}
+nav{display:flex;flex-wrap:wrap;gap:8px;padding:18px 0 4px}
+a{color:#006a65;text-underline-offset:3px}
+nav a{border:1px solid #b5d8d0;border-radius:30px;padding:5px 13px;font-size:15px;text-decoration:none;background:white;transition:0.15s}
+nav a:hover{background:#ecf4f2}
+section{background:white;border:1px solid #dde5e2;padding:clamp(16px,4vw,30px);border-radius:16px;margin:16px 0;scroll-margin-top:15px}
+code,pre,.math{direction:ltr;unicode-bidi:isolate;font:0.91em/1.65 Consolas,monospace}
+code{display:inline-block;background:#eef4f4;border-radius:5px;padding:1px 6px;max-width:100%;overflow-wrap:anywhere;color:#0e4d49}
+pre{overflow:auto;text-align:left;background:#132f40;color:#f3f9fc;padding:16px;border-radius:9px;font-size:15px}
+.math{padding:10px 14px;background:#edf6f2;border-radius:8px;text-align:center;overflow:auto;margin:12px 0;font-weight:bold;color:#133344}
+details{padding:12px 16px;background:#fff7e4;border-radius:10px;margin:16px 0 0;border:1px solid #f0dfb4}
+summary{cursor:pointer;font-weight:bold;color:#6e4e00}
+details p{margin:10px 0 2px}
+li{margin-bottom:6px}
+ul,ol{padding-right:24px}
+table{border-collapse:collapse;width:100%;text-align:center;font-size:16px;margin:16px 0}
+th,td{border-bottom:1px solid #dce6e6;padding:9px 6px}
+th{background:#ecf4f2;color:#133344}
+b,.step{color:#096659}
+.step{font-size:15px;font-weight:bold;margin-bottom:6px}
+.badge{display:inline-block;background:#ecf4f2;color:#096659;border:1px solid #b5d8d0;border-radius:6px;padding:2px 8px;font-size:14px;font-weight:bold}
+@media print{body{background:white}nav{display:none}section{break-inside:avoid}pre{white-space:pre-wrap;color:#132f40;background:#eee}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <small>קודים לתיקון שגיאות • מדריך למידה וסקירת מימוש</small>
+  <h1>מההודעה לפענוח בריד–סולומון</h1>
+  <p>מדריך מלווה למימוש העצמאי בפייתון: מהקידוד ב־<code>rs_core.py</code>, דרך מפענחי <code>decoders.py</code> ועד האימות והניסויים.</p>
+</header>
+
+<nav>
+  <a href="#overview">מבנה הפרויקט</a>
+  <a href="#core">01. מקודד ושגיאות</a>
+  <a href="#bw">02. פענוח יחיד (BW)</a>
+  <a href="#sudan">03. פענוח רשימה (Sudan)</a>
+  <a href="#validation">04. אימות מול Brute-Force</a>
+  <a href="#experiments">05. ניסויים ותוצאות</a>
+  <a href="#oral">06. הכנה להצגה</a>
+</nav>
+
+<section id="overview">
+  <div class="step">לפני שמתחילים • מפת הפרויקט</div>
+  <h2>איך הפרויקט בנוי ואיך מריצים?</h2>
+  <p>הפרויקט מממש קודי Reed–Solomon מעל שדות סופיים (<code>GF(q)</code>) בעזרת הספריות <code>galois</code>, <code>numpy</code> ו־<code>matplotlib</code>. כל שלב מופרד לקובץ ייעודי:</p>
+  <table>
+    <thead>
+      <tr>
+        <th>קובץ</th>
+        <th>תפקיד מרכזי</th>
+        <th>פונקציות עיקריות</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>rs_core.py</code></td>
+        <td>קידוד, מרחק המינג והזרקת שגיאות</td>
+        <td><code>encode</code>, <code>hamming_distance</code>, <code>inject_errors</code></td>
+      </tr>
+      <tr>
+        <td><code>decoders.py</code></td>
+        <td>אלגברה מעל GF(q), Berlekamp–Welch ו־Sudan</td>
+        <td><code>berlekamp_welch_decode</code>, <code>sudan_list_decode</code></td>
+      </tr>
+      <tr>
+        <td><code>validation.py</code></td>
+        <td>אימות נכונות מול סריקה מלאה</td>
+        <td><code>brute_force_decode</code></td>
+      </tr>
+      <tr>
+        <td><code>experiments.py</code></td>
+        <td>ניסויים השוואתיים, CSV וגרפים</td>
+        <td>הפקת <code>experiment_results.csv</code>, <code>multi_config_results.csv</code>, <code>decoding_comparison.png</code></td>
+      </tr>
+    </tbody>
+  </table>
+  <p><b>הרצת הקבצים מתוך תיקיית הפרויקט:</b></p>
+  <pre>python rs_core.py
+python decoders.py
+python validation.py
+python experiments.py</pre>
+</section>
+
+<section id="core">
+  <div class="step">01 / rs_core.py • יסודות הקוד</div>
+  <h2>איך הודעה הופכת למילת קוד ואיך מדמים רעש?</h2>
+  <p>הודעה באורך <code>k</code> מייצגת מקדמים של פולינום <code>f(x)</code> מדרגה קטנה מ־<code>k</code> מעל השדה הסופי <code>GF(q)</code>. כדי לקודד אותה למילה באורך <code>n</code> (כאשר <code>n &gt; k</code>), בוחרים <code>n</code> נקודות הצבה שונות <code>α₀, α₁, ..., αₙ₋₁</code> בשדה ומחשבים את ערכי הפולינום בכל נקודה:</p>
+  <div class="math">c = (f(α₀), f(α₁), ..., f(αₙ₋₁)) ∈ GF(q)ⁿ</div>
+  <ul>
+    <li><b>מרחק המינג (<code>hamming_distance</code>):</b> סופר בכמה קואורדינטות שני וקטורים באורך <code>n</code> שונים זה מזה.</li>
+    <li><b>המרחק המינימלי של הקוד:</b> שני פולינומים שונים מדרגה קטנה מ־<code>k</code> יכולים להסכים לכל היותר ב־<code>k − 1</code> נקודות. לכן כל שתי מילות קוד שונות נבדלות לפחות ב־<code>d = n − k + 1</code> מקומות.</li>
+    <li><b>הזרקת שגיאות (<code>inject_errors</code>):</b> בוחרת באופן אקראי מספר מיקומים (<code>num_errors</code>) ומחליפה כל ערך בווקטור בערך <b>שונה</b> מהמקורי מתוך <code>GF(q)</code>, כדי לוודא שבאמת נוצרו בדיוק <code>e</code> שגיאות.</li>
+  </ul>
+  <details>
+    <summary>בדקי את עצמך • למה חייבים לבחור n נקודות הצבה שונות?</summary>
+    <p>אם שתי נקודות הצבה היו זהות, שתי הקואורדינטות המתאימות במילת הקוד היו תמיד שוות ולא היו מוסיפות מידע או יתירות. שונות הנקודות מבטיחה שפולינום מדרגה <code>&lt; k</code> נקבע ביחידות על ידי כל <code>k</code> קואורדינטות.</p>
+  </details>
+</section>
+
+<section id="bw">
+  <div class="step">02 / decoders.py • פענוח יחיד (Berlekamp–Welch)</div>
+  <h2>איך משחזרים את f(x) בלי לדעת איפה השגיאות?</h2>
+  <p>כאשר המרחק המינימלי הוא <code>d = n − k + 1</code>, כדורי פענוח ברדיוס <code>t</code> סביב מילות הקוד זרים זה לזה כל עוד <code>2t &lt; d</code>. מכאן מתקבל <b>גבול הפענוח היחיד</b>:</p>
+  <div class="math">t = ⌊(n − k) / 2⌋</div>
+  <h3>הרעיון המרכזי באלגוריתם</h3>
+  <ol>
+    <li><b>הגדרת פולינום שגיאות <code>E(x)</code>:</b> פולינום מתוקן מדרגה <code>e ≤ t</code> שמתאפס בדיוק בנקודות <code>αᵢ</code> שבהן נפלה שגיאה (<code>yᵢ ≠ f(αᵢ)</code>).</li>
+    <li><b>זהות מפתח בכל הנקודות:</b> לכל <code>i = 0, ..., n − 1</code> מתקיים <code>yᵢ · E(αᵢ) = f(αᵢ) · E(αᵢ)</code>. אם <code>αᵢ</code> שגויה אז <code>E(αᵢ) = 0</code> ושני האגפים מתאפסים; אם אין בה שגיאה אז <code>yᵢ = f(αᵢ)</code>.</li>
+    <li><b>ליניאריזציה דרך <code>N(x) = f(x)E(x)</code>:</b> במקום לחפש את <code>f</code> ו־<code>E</code> בנפרד (בעיה לא לינארית), מחפשים יחד את מקדמי <code>N(x)</code> (מדרגה <code>&lt; k + t</code>) ומקדמי <code>E(x)</code> (מדרגה <code>≤ t</code>) על ידי פתרון מערכת משוואות לינארית מעל <code>GF(q)</code> (<code>_solve_linear_gf</code>):
+      <div class="math">N(αᵢ) − yᵢ · E(αᵢ) = 0</div>
+    </li>
+    <li><b>חילוץ הפולינום:</b> מחלקים פולינומים <code>f(x) = N(x) / E(x)</code>, מוודאים שאין שארית, שהדרגה קטנה מ־<code>k</code>, ושמרחק המינג בין קידוד <code>f(x)</code> לבין <code>y</code> הוא לכל היותר <code>t</code>.</li>
+  </ol>
+  <details>
+    <summary>בדקי את עצמך • מה קורה ב־Berlekamp–Welch כשמזריקים t + 1 שגיאות?</summary>
+    <p>מעבר לגבול <code>t</code>, למערכת המשוואות עלול להיות פתרון שמייצר פולינום אחר שמרחקו מ־<code>y</code> קטן מ־<code>t</code> (שחזור שגוי), או שאין חלוקה מדויקת / אין פתרון ברדיוס <code>t</code> והמפענח מחזיר כישלון (<code>None</code>).</p>
+  </details>
+</section>
+
+<section id="sudan">
+  <div class="step">03 / decoders.py • פענוח רשימה (Sudan)</div>
+  <h2>איך מפענחים גם כשמספר השגיאות עובר את t?</h2>
+  <p>כאשר עוברים את <code>t</code>, ייתכן שיהיו כמה מילות קוד שונות במרחק קטן מ־<code>y</code>, ולכן פענוח יחיד אינו אפשרי. <b>מפענח הרשימה של Sudan</b> מחזיר את <b>כל</b> הפולינומים המועמדים שנמצאים בתוך רדיוס השגיאה הרצוי.</p>
+  <h3>שלבי העבודה ב־<code>sudan_list_decode</code></h3>
+  <ol>
+    <li><b>אינטרפולציה דו-משתנית <code>Q(x, y) ≠ 0</code>:</b> מחפשים פולינום בשני משתנים שאינו פולינום האפס ומתאפס בכל זוגות הקלט <code>(αᵢ, yᵢ)</code>. משתמשים רק במונומים <code>xᵃ yᵇ</code> שמשקלם הממושקל מקיים:
+      <div class="math">a + b(k − 1) ≤ D</div>
+      כך מובטח שכאשר מציבים פולינום <code>f(x)</code> מדרגה <code>≤ k − 1</code> במקום <code>y</code>, הפולינום החד-משתני <code>P(x) = Q(x, f(x))</code> יהיה מדרגה לכל היותר <code>D</code>.</li>
+    <li><b>מציאת בסיס למרחב האפס (<code>_nullspace_basis_gf</code>):</b> כותבים מערכת הומוגנית מעל <code>GF(q)</code> עבור מקדמי <code>Q(x, y)</code> (כאשר מספר המונומים גדול ממספר המשוואות <code>n</code>) ומוצאים וקטורים לא-טריוויאליים במרחב האפס.</li>
+    <li><b>הוכחת ההתאפסות:</b> אם <code>f(x)</code> מסכים עם הקלט <code>y</code> בלפחות <code>D + 1</code> נקודות, אז לפולינום <code>Q(x, f(x))</code> (שדרגתו <code>≤ D</code>) יש לפחות <code>D + 1</code> שורשים שונים — ולכן הוא מוכרח להיות פולינום האפס זהותית.</li>
+    <li><b>שליפת מועמדים וסינון:</b> מחפשים פולינומים <code>f(x)</code> מדרגה <code>&lt; k</code> שמקיימים <code>Q(x, f(x)) ≡ 0</code>, ומסננים רק את אלו שמרחק ההמינג שלהם מהווקטור שהתקבל אינו עולה על הרדיוס המבוקש.</li>
+  </ol>
+  <details>
+    <summary>למה צריך שלב סינון בסוף אחרי שמצאנו שורשים של Q(x, f(x))?</summary>
+    <p>ההבטחה התיאורטית היא חד-כיוונית: כל פולינום קרוב מספיק מאפס את <code>Q(x, f(x))</code>, אבל ייתכן של־<code>Q</code> יהיו גורמים נוספים שנותנים פולינום <code>f(x)</code> רחוק מדי מהמילה שהתקבלה. בדיקת מרחק ההמינג בסוף מנקה מועמדים לא רלוונטיים.</p>
+  </details>
+</section>
+
+<section id="validation">
+  <div class="step">04 / validation.py • אימות מול Brute-Force</div>
+  <h2>איך מוודאים שהמפענחים נכונים?</h2>
+  <p>לפני שמריצים ניסויים גדולים, חשוב לוודא שהמימוש האלגברי אינו מפספס פתרונות ואינו מחזיר פתרונות שגויים. ב־<code>validation.py</code> מומש מפענח ייחוס <code>brute_force_decode</code> עבור פרמטרים קטנים:</p>
+  <ul>
+    <li><b>סריקה מלאה של מרחב ההודעות:</b> עוברים על כל <code>qᵏ</code> הווקטורים האפשריים של מקדמים ב־<code>GF(q)ᵏ</code>, מקודדים כל אחד מהם, ומחשבים את מרחק ההמינג שלו מהמילה המשובשת <code>y</code>.</li>
+    <li><b>השוואה ישירה:</b>
+      <ul>
+        <li>עד <code>t</code> שגיאות: מוודאים ש־<code>berlekamp_welch_decode</code> מחזיר בדיוק את ההודעה היחידה שמוצא ה־Brute-Force.</li>
+        <li>בפענוח רשימה: מוודאים שרשימת הפולינומים שמחזיר <code>sudan_list_decode</code> זהה לקבוצת הפולינומים שנמצאו בסריקה המלאה ברדיוס המתאים.</li>
+      </ul>
+    </li>
+  </ul>
+</section>
+
+<section id="experiments">
+  <div class="step">05 / experiments.py • ניסויים והשוואת תצורות</div>
+  <h2>מה גילינו בהשוואה בין המפענחים והתצורות?</h2>
+  <p>בסקריפט <code>experiments.py</code> הרצנו סריקות של מספר שגיאות עולה על פני תצורות שונות (<code>q, n, k, D</code>) והפקנו את קובצי התוצאות <code>experiment_results.csv</code>, <code>multi_config_results.csv</code> ואת הגרף <code>decoding_comparison.png</code>.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>תצורה</th>
+        <th>פרמטרים (<code>q, n, k</code>)</th>
+        <th>גבול <code>t</code></th>
+        <th><code>D</code></th>
+        <th>הצלחה עד <code>t</code></th>
+        <th>הצלחת BW ב־<code>3</code> שגיאות</th>
+        <th>הצלחת Sudan ב־<code>3</code> שגיאות (גודל רשימה)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>GF11_n7_k2_D3</code></td>
+        <td><code>11, 7, 2</code></td>
+        <td><code>2</code></td>
+        <td><code>3</code></td>
+        <td><code>100%</code> / <code>100%</code></td>
+        <td><code>0%</code></td>
+        <td><b><code>100%</code></b> (<code>avg_list = 1.13</code>)</td>
+      </tr>
+      <tr>
+        <td><code>GF11_n7_k2_D4</code></td>
+        <td><code>11, 7, 2</code></td>
+        <td><code>2</code></td>
+        <td><code>4</code></td>
+        <td><code>100%</code> / <code>100%</code></td>
+        <td><code>0%</code></td>
+        <td><code>0%</code> (מגבלת דגימת מרחב אפס)</td>
+      </tr>
+      <tr>
+        <td><code>GF11_n7_k4_D3</code></td>
+        <td><code>11, 7, 4</code></td>
+        <td><code>1</code></td>
+        <td><code>3</code></td>
+        <td><code>100%</code> (ב־<code>0–1</code>)</td>
+        <td><code>0%</code></td>
+        <td><code>0%</code> (קצב גבוה, פחות יתירות)</td>
+      </tr>
+      <tr>
+        <td><code>GF13_n8_k3_D4</code></td>
+        <td><code>13, 8, 3</code></td>
+        <td><code>2</code></td>
+        <td><code>4</code></td>
+        <td><code>100%</code> / <code>100%</code></td>
+        <td><code>0%</code></td>
+        <td><b><code>100%</code></b> (<code>avg_list = 1.13</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+  <h3>שלוש מסקנות מרכזיות מהניסויים</h3>
+  <ol>
+    <li><b>יתרון פענוח הרשימה מעבר ל־<code>t</code>:</b> Berlekamp–Welch עומד ב־<code>100%</code> עד <code>t</code> שגיאות ונופל ל־<code>0%</code> ב־<code>t + 1</code>. לעומתו, Sudan מצליח לשחזר ב־<code>100%</code> ב־<code>3</code> שגיאות בתצורות המתאימות, עם רשימה קצרה מאוד בממוצע (<code>~1.13</code> מועמדים).</li>
+    <li><b>רגישות לפרמטר <code>D</code> ולמרחב האפס:</b> הגדלת <code>D</code> מגדילה את מספר המונומים ואת ממד מרחב האפס של מטריצת האינטרפולציה. כאשר דוגמים רק תת-קבוצה של וקטורים ממרחב האפס כדי לשמור על זמן ריצה מהיר, <code>D</code> גדול מדי (<code>D=4</code> מול <code>D=3</code> ב־<code>GF(11), n=7, k=2</code>) עלול לפספס את הצירוף המאפס את <code>Q(x, f(x))</code>.</li>
+    <li><b>השפעת קצב הקוד <code>k / n</code>:</b> הגדלת <code>k</code> עבור אותו <code>n</code> (למשל מעבר מ־<code>k=2</code> ל־<code>k=4</code> ב־<code>n=7</code>) מקטינה את המרחק המינימלי <code>d = n − k + 1</code> ומורידה את גבול הפענוח היחיד ל־<code>t = 1</code>.</li>
+  </ol>
+</section>
+
+<section id="oral">
+  <div class="step">06 / סיכום להצגה מול המרצה</div>
+  <h2>נקודות מפתח שכדאי להדגיש בעל-פה</h2>
+  <ul>
+    <li><b>למה עובדים מעל <code>GF(q)</code> ולא ב־<code>float</code>?</b> בפענוח אלגברי נדרש חילוק מדויק (הופכי כפלי בשדה) ואיפוס זהותי של פולינומים; אריתמטיקה של נקודה צפה תגרום לשגיאות עיגול שיהרסו את מערכות המשוואות.</li>
+    <li><b>מה המחיר של Sudan לעומת Berlekamp–Welch?</b> Sudan מתקן יותר שגיאות, אבל דורש פתרון של מערכת לינארית גדולה יותר (במספר המונומים הדו-משתניים), מציאת שורשים פולינומיאליים, ומחזיר <b>רשימה</b> של מועמדים במקום תשובה יחידה.</li>
+    <li><b>איך אימתנו את הנכונות?</b> גם דרך <code>validation.py</code> (השוואה ל־Brute-Force על קודים קטנים) וגם דרך השוואה שיטתית בין תצורות ופרמטרים ב־<code>experiments.py</code>.</li>
+  </ul>
+</section>
+
+</main>
+</body>
+</html>
