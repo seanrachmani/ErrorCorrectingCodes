@@ -1,6 +1,5 @@
-num_errors,bw_success_rate,sudan_success_rate,avg_list_size
-0,1.0,1.0,1.0
-1,1.0,1.0,1.0
-2,1.0,1.0,1.0
-3,0.0,0.0,0.0
-4,0.0,0.0,0.0
+q,n,k,min_distance,unique_radius_t,list_radius,num_errors,trials,bw_success_rate,bw_misdecode_rate,bw_avg_ms,list_recall_rate,list_avg_size,list_avg_ms
+11,7,2,6,2,3,0,10,1.0,0.0,0.0483,1.0,1.0,3.7774
+11,7,2,6,2,3,1,10,1.0,0.0,0.0514,1.0,1.0,1.4153
+11,7,2,6,2,3,2,10,1.0,0.0,0.0368,1.0,1.0,1.1599
+11,7,2,6,2,3,3,10,0.0,0.0,0.056,1.0,1.0,1.163

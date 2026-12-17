@@ -1,273 +1,438 @@
-import itertools
-import galois
-import numpy as np
-from rs_core import encode, hamming_distance, inject_errors
+"""Reed-Solomon unique (Berlekamp-Welch) and list (Sudan) decoders over prime field F_q
+using pure Python (no external libraries).
+
+Polynomials are represented as lists of coefficients in ascending power order:
+[c_0, c_1, ..., c_d] means c_0 + c_1*x + ... + c_d*x^d (mod q).
+Trailing zeros are removed when normalizing a polynomial; [] represents the zero polynomial.
+"""
+
+from rs_core import (
+    check_code_params,
+    check_symbols,
+    encode_message,
+    hamming_distance,
+)
 
 
-def _solve_linear_gf(A, b, GF):
+# =====================================================================
+# 1. Prime Field F_q Arithmetic and Linear Algebra
+# =====================================================================
+
+
+def mod_norm(a, q):
+    """Map any integer `a` into the canonical field range {0, 1, ..., q - 1}."""
+    return a % q
+
+
+def mod_inv(a, q):
+    """Compute multiplicative inverse of `a` mod prime `q` (a * inv % q == 1).
+
+    Uses the Extended Euclidean Algorithm. Since `q` is prime and `a % q != 0`,
+    gcd(a, q) = 1, so there is always a unique inverse in 1..q-1.
     """
-    פותר מערכת לינארית A @ x = b מעל השדה הסופי GF באמצעות גאוס-ג'ורדן.
-    מחזיר וקטור פתרון x אם קיים פתרון, אחרת None.
+    a = mod_norm(a, q)
+    if a == 0:
+        raise ZeroDivisionError("0 has no multiplicative inverse in F_q")
+
+    old_r, r = a, q
+    old_s, s = 1, 0
+    while r != 0:
+        quotient = old_r // r
+        old_r, r = r, old_r - quotient * r
+        old_s, s = s, old_s - quotient * s
+    return old_s % q
+
+
+def mod_div(a, b, q):
+    """Compute (a / b) mod q over prime field F_q."""
+    return (mod_norm(a, q) * mod_inv(b, q)) % q
+
+
+def _rref_mod_q(matrix, q, extra_cols=None):
+    """Convert `matrix` (and optional `extra_cols` appended on the right) to
+    Reduced Row Echelon Form (RREF) modulo prime `q`.
+
+    Returns (rref_matrix, pivot_positions) where `pivot_positions` is a list of
+    (row_idx, col_idx) pairs for the original `num_cols` columns.
     """
-    m_rows, n_cols = A.shape
-    aug = GF.Zeros((m_rows, n_cols + 1))
-    aug[:, :n_cols] = A
-    aug[:, n_cols] = b
+    num_rows = len(matrix)
+    num_cols = len(matrix[0]) if num_rows > 0 else 0
+    extra_width = len(extra_cols[0]) if extra_cols else 0
 
-    rref = aug.row_reduce()
+    # Build working matrix over F_q so all arithmetic stays exact modulo q.
+    aug = []
+    for r in range(num_rows):
+        row = [mod_norm(matrix[r][c], q) for c in range(num_cols)]
+        if extra_cols is not None:
+            row.extend(mod_norm(val, q) for val in extra_cols[r])
+        aug.append(row)
 
-    # בדיקה שאין שורת סתירה [0, 0, ..., 0 | c] כאשר c != 0
-    for r in range(m_rows):
-        if np.all(rref[r, :n_cols] == GF(0)) and rref[r, n_cols] != GF(0):
+    pivots = []
+    pivot_row = 0
+
+    # Gauss-Jordan elimination over F_q:
+    # We only pivot on the first `num_cols` columns (not on augmented RHS columns).
+    for col in range(num_cols):
+        if pivot_row >= num_rows:
+            break
+
+        pivot_idx = None
+        for r in range(pivot_row, num_rows):
+            if aug[r][col] != 0:
+                pivot_idx = r
+                break
+
+        if pivot_idx is None:
+            # Column `col` has no pivot; it corresponds to a free variable.
+            continue
+
+        if pivot_idx != pivot_row:
+            aug[pivot_row], aug[pivot_idx] = aug[pivot_idx], aug[pivot_row]
+
+        # Scale pivot row so the leading entry becomes 1 mod q.
+        inv_pivot = mod_inv(aug[pivot_row][col], q)
+        aug[pivot_row] = [(val * inv_pivot) % q for val in aug[pivot_row]]
+
+        # Eliminate entries above and below the pivot in column `col`.
+        total_width = num_cols + extra_width
+        for r in range(num_rows):
+            if r != pivot_row and aug[r][col] != 0:
+                factor = aug[r][col]
+                aug[r] = [
+                    (aug[r][c] - factor * aug[pivot_row][c]) % q
+                    for c in range(total_width)
+                ]
+
+        pivots.append((pivot_row, col))
+        pivot_row += 1
+
+    return aug, pivots
+
+
+def solve_linear_system_gf(matrix, rhs, q):
+    """Solve `matrix * x = rhs (mod q)` for one vector `x` in F_q^m.
+
+    Returns a list of length m if consistent, or None if no solution exists.
+    Free variables (if any) are set to 0 to obtain one particular solution.
+    """
+    num_rows = len(matrix)
+    num_cols = len(matrix[0]) if num_rows > 0 else 0
+    extra = [[mod_norm(rhs[r], q)] for r in range(num_rows)]
+
+    rref, pivots = _rref_mod_q(matrix, q, extra_cols=extra)
+
+    # If any row has all zeros in the coefficient part but a non-zero RHS,
+    # the system is inconsistent (0 = non-zero).
+    for r in range(num_rows):
+        all_zero_lhs = all(rref[r][c] == 0 for c in range(num_cols))
+        if all_zero_lhs and rref[r][num_cols] != 0:
             return None
 
-    x = GF.Zeros(n_cols)
-    used_rows = set()
-
-    for c in range(n_cols):
-        piv_rows = [
-            r for r in range(m_rows)
-            if r not in used_rows
-            and rref[r, c] == GF(1)
-            and int(np.sum(rref[:, c] != GF(0))) == 1
-        ]
-        if len(piv_rows) == 1:
-            pr = piv_rows[0]
-            used_rows.add(pr)
-            x[c] = rref[pr, n_cols]
-
-    # וידוא שכל המשוואות מתקיימות עבור x
-    if not np.all(A @ x == b):
-        return None
-
-    return x
+    sol = [0] * num_cols
+    for r, c in pivots:
+        # With free variables set to 0, pivot variable x_c equals the reduced RHS entry.
+        sol[c] = rref[r][num_cols]
+    return sol
 
 
-def _nullspace_basis_gf(A, GF):
-    """
-    מחזיר בסיס למרחב האפס {x : A @ x = 0} מעל השדה הסופי GF.
-    """
-    m_rows, n_cols = A.shape
-    if n_cols == 0:
+def nullspace_basis_gf(matrix, q):
+    """Return a list of basis vectors spanning {v in F_q^m : matrix * v = 0 (mod q)}."""
+    num_rows = len(matrix)
+    num_cols = len(matrix[0]) if num_rows > 0 else 0
+    if num_cols == 0:
         return []
+    if num_rows == 0:
+        return [[1 if i == j else 0 for j in range(num_cols)] for i in range(num_cols)]
 
-    aug = GF.Zeros((m_rows, n_cols))
-    aug[:, :] = A
-    rref = aug.row_reduce()
-
-    pivot_cols = []
-    for r in range(m_rows):
-        nonzero = np.flatnonzero(rref[r, :] != GF(0))
-        if len(nonzero) > 0:
-            pivot_cols.append(int(nonzero[0]))
-
-    pivot_set = set(pivot_cols)
-    free_cols = [c for c in range(n_cols) if c not in pivot_set]
+    rref, pivots = _rref_mod_q(matrix, q)
+    pivot_col_set = {c for _, c in pivots}
+    free_cols = [c for c in range(num_cols) if c not in pivot_col_set]
 
     basis = []
-    for fc in free_cols:
-        vec = GF.Zeros(n_cols)
-        vec[fc] = GF(1)
-        for r, pc in enumerate(pivot_cols):
-            if r < m_rows:
-                vec[pc] = -rref[r, fc]
+    # Construct one basis vector per free variable: set that free variable to 1,
+    # other free variables to 0, and solve each pivot row for its pivot variable.
+    for free_c in free_cols:
+        vec = [0] * num_cols
+        vec[free_c] = 1
+        for r, p_col in pivots:
+            # In RREF, row `r` has 1 at `p_col` and `rref[r][free_c]` at `free_c`.
+            # For the dot product with `vec` to be 0 (mod q):
+            # vec[p_col] + rref[r][free_c] * 1 == 0 => vec[p_col] = -rref[r][free_c] mod q.
+            vec[p_col] = (-rref[r][free_c]) % q
         basis.append(vec)
 
     return basis
 
 
-def berlekamp_welch_decode(received, alpha, k: int, GF, t: int):
+# =====================================================================
+# 2. Polynomial Helpers over F_q
+# =====================================================================
+
+
+def trim_poly(coeffs, q):
+    """Normalize coefficients mod q and strip trailing zeros so leading coeff != 0."""
+    normed = [mod_norm(c, q) for c in coeffs]
+    while normed and normed[-1] == 0:
+        normed.pop()
+    return normed
+
+
+def poly_deg(coeffs):
+    """Return polynomial degree, or -1 for the zero polynomial []."""
+    return len(coeffs) - 1
+
+
+def poly_add(p, q_poly, q):
+    """Return p(x) + q_poly(x) over F_q."""
+    size = max(len(p), len(q_poly))
+    res = [
+        ((p[i] if i < len(p) else 0) + (q_poly[i] if i < len(q_poly) else 0)) % q
+        for i in range(size)
+    ]
+    return trim_poly(res, q)
+
+
+def poly_mul(p, q_poly, q):
+    """Return p(x) * q_poly(x) over F_q."""
+    p = trim_poly(p, q)
+    q_poly = trim_poly(q_poly, q)
+    if not p or not q_poly:
+        return []
+
+    prod = [0] * (len(p) + len(q_poly) - 1)
+    for i, a in enumerate(p):
+        for j, b in enumerate(q_poly):
+            prod[i + j] = (prod[i + j] + a * b) % q
+    return trim_poly(prod, q)
+
+
+def poly_divmod(dividend, divisor, q):
+    """Divide `dividend` by `divisor` over F_q; return (quotient, remainder)."""
+    rem = trim_poly(dividend, q)
+    div = trim_poly(divisor, q)
+    if not div:
+        raise ZeroDivisionError("Division by zero polynomial")
+
+    deg_div = poly_deg(div)
+    if not rem or poly_deg(rem) < deg_div:
+        return [], rem
+
+    lead_inv = mod_inv(div[-1], q)
+    quot = [0] * (poly_deg(rem) - deg_div + 1)
+
+    while rem and poly_deg(rem) >= deg_div:
+        shift = poly_deg(rem) - deg_div
+        scale = (rem[-1] * lead_inv) % q
+        quot[shift] = scale
+
+        for j, c in enumerate(div):
+            idx = j + shift
+            rem[idx] = (rem[idx] - scale * c) % q
+        rem = trim_poly(rem, q)
+
+    return trim_poly(quot, q), rem
+
+
+def _to_message_of_length_k(coeffs, k):
+    """Pad polynomial coefficients with zeros up to length `k`, or return None if deg >= k."""
+    if len(coeffs) > k:
+        return None
+    return list(coeffs) + [0] * (k - len(coeffs))
+
+
+# =====================================================================
+# 3. Berlekamp-Welch Unique Decoder
+# =====================================================================
+
+
+def berlekamp_welch_decode(received, points, k, q, radius=None):
+    """Decode `received` using Berlekamp-Welch over prime field F_q.
+
+    Returns a message list of length `k` if a codeword within `radius`
+    (default: t = floor((n - k) / 2)) is recovered, or None otherwise.
     """
-    מפענח יחיד (Berlekamp-Welch) עבור תקציב שגיאות t.
-    מחזיר (True, f_poly) אם נמצא פולינום מדרגה < k במרחק <= t מ-received,
-    או (False, None) אם אין פתרון תקף.
+    check_code_params(points, k, q)
+    check_symbols(received, q)
+    n = len(points)
+    if len(received) != n:
+        raise ValueError("received must have the same length as points")
+
+    if radius is None:
+        t = (n - k) // 2
+    else:
+        if not isinstance(radius, int) or isinstance(radius, bool) or radius < 0:
+            raise ValueError("radius must be a non-negative integer")
+        t = radius
+
+    # Try error locator degree `e` from `t` down to 0.
+    # Idea: E(x) = e_0 + e_1*x + ... + e_{e-1}*x^{e-1} + 1*x^e vanishes at error positions,
+    # and N(x) = f(x) * E(x) satisfies N(x_i) - y_i * E(x_i) = 0 at every point (x_i, y_i).
+    for e in range(min(t, n - 1), -1, -1):
+        num_n = k + e
+        total_vars = num_n + e  # unknowns: [n_0..n_{k+e-1}, e_0..e_{e-1}]
+
+        matrix = []
+        rhs = []
+        for x_i, y_i in zip(points, received):
+            row = [0] * total_vars
+            x_pow = 1
+            for j in range(num_n):
+                row[j] = x_pow
+                x_pow = (x_pow * x_i) % q
+
+            e_pow = 1
+            for j in range(e):
+                row[num_n + j] = (-y_i * e_pow) % q
+                e_pow = (e_pow * x_i) % q
+
+            # Move known monic term y_i * x_i^e to the right-hand side.
+            rhs_val = (y_i * pow(x_i, e, q)) % q
+            matrix.append(row)
+            rhs.append(rhs_val)
+
+        sol = solve_linear_system_gf(matrix, rhs, q)
+        if sol is None:
+            continue
+
+        n_poly = trim_poly(sol[:num_n], q)
+        e_poly = trim_poly(list(sol[num_n:]) + ([1] if e > 0 else []), q)
+        if not e_poly:
+            continue
+
+        quot, rem = poly_divmod(n_poly, e_poly, q)
+        # Require exact division (no remainder) and deg(f) < k.
+        if rem or poly_deg(quot) >= k:
+            continue
+
+        msg = _to_message_of_length_k(quot, k)
+        if msg is not None and hamming_distance(encode_message(msg, points, q), received) <= t:
+            return msg
+
+    return None
+
+
+# =====================================================================
+# 4. Sudan List Decoder (Multiplicity m = 1)
+# =====================================================================
+
+
+def sudan_monomials(k, max_weighted_deg):
+    """Return (a, b) exponent pairs with a >= 0, b >= 0, and a + b*(k - 1) <= max_weighted_deg.
+
+    Bounding weighted degree by D ensures that when f(x) has degree < k,
+    the univariate composition Q(x, f(x)) has degree at most D.
     """
-    n = len(alpha)
-    if t < 0 or 2 * t >= n - k + 1:
-        raise ValueError("t חורג מטווח הפענוח היחיד המובטח (נדרש 2t < n - k + 1)")
-
-    num_n = k + t
-    num_e = t
-
-    rows = []
-    rhs = []
-
-    for i in range(n):
-        a_i = alpha[i]
-        y_i = received[i]
-
-        n_terms = [a_i ** j for j in range(num_n)]
-        e_terms = [-(y_i * (a_i ** m)) for m in range(num_e)]
-        rows.append(n_terms + e_terms)
-        rhs.append(y_i * (a_i ** t))
-
-    A = GF(rows)
-    b = GF(rhs)
-
-    sol = _solve_linear_gf(A, b, GF)
-    if sol is None:
-        return False, None
-
-    n_coeffs = sol[:num_n]
-    e_coeffs = np.concatenate([sol[num_n:], np.array([GF(1)])])
-
-    N_poly = galois.Poly(n_coeffs, field=GF, order="asc")
-    E_poly = galois.Poly(e_coeffs, field=GF, order="asc")
-
-    if E_poly == galois.Poly([0], field=GF):
-        return False, None
-
-    q_poly, rem_poly = divmod(N_poly, E_poly)
-    if rem_poly != galois.Poly([0], field=GF):
-        return False, None
-    if q_poly.degree >= k:
-        return False, None
-
-    if hamming_distance(q_poly(alpha), received) <= t:
-        return True, q_poly
-
-    return False, None
-
-
-def sudan_list_decode(received, alpha, k: int, GF, max_y_deg: int, D: int, max_distance: int):
-    """
-    מפענח רשימה (Sudan) מהיר:
-    בונה Q(x, y) = sum_{a + b*(k-1) <= D, b <= max_y_deg} c_{a,b} x^a y^b
-    כך ש-Q(alpha_i, received_i) = 0 לכל i=0..n-1, ואז מחזיר פולינומים f מדרגה < k
-    שמאפסים את Q(x, f(x)) ונמצאים במרחק <= max_distance מ-received.
-    """
-    n = len(alpha)
+    if max_weighted_deg < 0:
+        return []
     monomials = []
-    for b in range(max_y_deg + 1):
-        for a in range(D + 1):
-            if a + b * (k - 1) <= D:
-                monomials.append((a, b))
+    max_b = max_weighted_deg // max(1, k - 1)
+    for b in range(max_b + 1):
+        for a in range(max_weighted_deg - b * (k - 1) + 1):
+            monomials.append((a, b))
+    return monomials
 
+
+def _substitute_q_into_poly(q_coeffs, monomials, f_coeffs, q):
+    """Evaluate Q(x, f(x)) as a univariate polynomial over F_q."""
+    f_trimmed = trim_poly(f_coeffs, q)
+    max_b = max((b for _, b in monomials), default=0)
+
+    # Precompute powers f(x)^0, f(x)^1, ..., f(x)^max_b.
+    f_powers = [[1]]
+    for _ in range(1, max_b + 1):
+        f_powers.append(poly_mul(f_powers[-1], f_trimmed, q))
+
+    total = []
+    for coeff, (a, b) in zip(q_coeffs, monomials):
+        coeff_mod = mod_norm(coeff, q)
+        if coeff_mod == 0:
+            continue
+        f_b = f_powers[b]
+        if not f_b:
+            continue
+        # Multiplying by x^a shifts coefficients up by `a` indices.
+        shifted = ([0] * a) + [(coeff_mod * c) % q for c in f_b]
+        total = poly_add(total, shifted, q)
+
+    return total
+
+
+def _find_roots_from_q(q_coeffs, monomials, k, q):
+    """Find all polynomials f(x) of degree < k over F_q such that Q(x, f(x)) == 0.
+
+    Lifts coefficients one power at a time (c_0, then c_1, ..., up to c_{k-1}):
+    at step `r`, any extra terms of degree > r vanish at x = 0 after dividing out x^r,
+    so the coefficient of x^r in Q(x, f_r(x)) must already be 0 for any valid extension.
+    """
+    candidates = [[]]
+
+    for step in range(k):
+        next_candidates = []
+        for base_poly in candidates:
+            for c in range(q):
+                cand_poly = poly_add(base_poly, trim_poly(([0] * step) + [c], q), q)
+                composed = _substitute_q_into_poly(q_coeffs, monomials, cand_poly, q)
+                coeff_at_step = composed[step] if step < len(composed) else 0
+                if coeff_at_step == 0:
+                    next_candidates.append(cand_poly)
+        candidates = next_candidates
+        if not candidates:
+            break
+
+    valid = []
+    for cand in candidates:
+        # Confirm that Q(x, cand(x)) vanishes identically (empty list == zero polynomial).
+        if not _substitute_q_into_poly(q_coeffs, monomials, cand, q):
+            msg = _to_message_of_length_k(cand, k)
+            if msg is not None and msg not in valid:
+                valid.append(msg)
+    return valid
+
+
+def sudan_list_decode(received, points, k, q, radius, max_d=None):
+    """Sudan list decoder (multiplicity m = 1) over F_q.
+
+    Returns all messages of length `k` whose codewords are within Hamming distance
+    `<= radius` from `received`.
+    """
+    check_code_params(points, k, q)
+    check_symbols(received, q)
+    n = len(points)
+    if len(received) != n:
+        raise ValueError("received must have the same length as points")
+    if not isinstance(radius, int) or isinstance(radius, bool) or radius < 0:
+        raise ValueError("radius must be a non-negative integer")
+
+    if max_d is None:
+        d_val = 1
+        while len(sudan_monomials(k, d_val)) <= n and d_val < n + k:
+            d_val += 1
+    else:
+        if not isinstance(max_d, int) or isinstance(max_d, bool) or max_d < 0:
+            raise ValueError("max_d must be a non-negative integer")
+        d_val = max_d
+
+    monomials = sudan_monomials(k, d_val)
     if not monomials:
         return []
 
-    rows = []
-    for i in range(n):
-        a_i = alpha[i]
-        y_i = received[i]
-        row = [(a_i ** a) * (y_i ** b) for (a, b) in monomials]
-        rows.append(row)
+    # Homogeneous interpolation constraints: Q(x_i, y_i) = 0 for every received pair (x_i, y_i).
+    interp_matrix = []
+    for x_i, y_i in zip(points, received):
+        row = [
+            (pow(x_i, a, q) * pow(y_i, b, q)) % q
+            for (a, b) in monomials
+        ]
+        interp_matrix.append(row)
 
-    A = GF(rows)
-    basis = _nullspace_basis_gf(A, GF)
+    basis = nullspace_basis_gf(interp_matrix, q)
     if not basis:
         return []
 
-    # צמצום כמות הווקטורים לבדיקה כדי לשמור על מהירות
-    candidates_vecs = list(basis[:8])
-    for idx in range(min(len(basis), 6)):
-        candidates_vecs.append(basis[idx] * GF(2))
-        for jdx in range(idx + 1, min(len(basis), 6)):
-            candidates_vecs.append(basis[idx] + basis[jdx])
-            candidates_vecs.append(basis[idx] + basis[jdx] * GF(2))
-
-    candidates_vecs = candidates_vecs[:40]
-
-    found_polys = []
-    seen_repr = set()
-    tested_f_repr = set()
-
-    for vec in candidates_vecs:
-        if np.all(vec == GF(0)):
-            continue
-
-        q_by_b = {b: galois.Poly([0], field=GF) for b in range(max_y_deg + 1)}
-        for coeff_val, (a, b) in zip(vec, monomials):
-            if coeff_val != GF(0):
-                term_coeffs = [GF(0)] * (a + 1)
-                term_coeffs[a] = coeff_val
-                q_by_b[b] = q_by_b[b] + galois.Poly(term_coeffs, field=GF, order="asc")
-
-        if all(poly == galois.Poly([0], field=GF) for poly in q_by_b.values()):
-            continue
-
-        matching_points = []
-        for i in range(n):
-            x_val = alpha[i]
-            coeffs_y = [q_by_b[b](x_val) for b in range(max_y_deg + 1)]
-            while len(coeffs_y) > 1 and coeffs_y[-1] == GF(0):
-                coeffs_y.pop()
-
-            if len(coeffs_y) == 1 and coeffs_y[0] == GF(0):
-                matching_points.append((x_val, received[i]))
-                continue
-
-            if len(coeffs_y) > 1:
-                poly_y = galois.Poly(coeffs_y, field=GF, order="asc")
-                for r in poly_y.roots():
-                    if r == received[i]:
-                        matching_points.append((x_val, r))
-
-        unique_by_x = {}
-        for x_val, y_val in matching_points:
-            unique_by_x[int(x_val)] = (x_val, y_val)
-        pts = list(unique_by_x.values())
-
-        if len(pts) < k:
-            continue
-
-        for comb in itertools.combinations(pts[: min(len(pts), 8)], k):
-            xs = GF([pt[0] for pt in comb])
-            ys = GF([pt[1] for pt in comb])
-            try:
-                f_cand = galois.lagrange_poly(xs, ys)
-            except Exception:
-                continue
-
-            if f_cand.degree >= k:
-                continue
-
-            f_rep = tuple(int(c) for c in f_cand.coefficients(order="asc"))
-            if f_rep in tested_f_repr:
-                continue
-            tested_f_repr.add(f_rep)
-
-            eval_poly = galois.Poly([0], field=GF)
-            for b, qx in q_by_b.items():
-                if qx != galois.Poly([0], field=GF):
-                    eval_poly = eval_poly + qx * (f_cand ** b)
-
-            if eval_poly == galois.Poly([0], field=GF):
-                if hamming_distance(f_cand(alpha), received) <= max_distance:
-                    if f_rep not in seen_repr:
-                        seen_repr.add(f_rep)
-                        found_polys.append(f_cand)
-
-    return found_polys
-
-
-if __name__ == "__main__":
-    q, n, k = 11, 7, 2
-    t = (n - k) // 2  # עבור n=7, k=2 -> t=2
-    GF = galois.GF(q)
-    alpha = GF(list(range(n)))
-
-    msg = [3, 2]  # f(x) = 3 + 2x
-    codeword = encode(msg, alpha, GF)
-
-    # 1. בדיקה עם t שגיאות (אמור להצליח ולשחזר [3, 2])
-    corrupted_ok, pos_ok = inject_errors(codeword, num_errors=t, GF=GF, seed=7)
-    ok, recovered = berlekamp_welch_decode(corrupted_ok, alpha, k=k, GF=GF, t=t)
-    print(f"With {t} errors -> success={ok}, coeffs={recovered.coefficients(order='asc') if ok else None}, pos={pos_ok}")
-
-    # 2. בדיקה עם t+1 שגיאות (חורג מטווח הפענוח היחיד -> אמור להחזיר False, None)
-    corrupted_bad, pos_bad = inject_errors(codeword, num_errors=t + 1, GF=GF, seed=7)
-    ok_bad, recovered_bad = berlekamp_welch_decode(corrupted_bad, alpha, k=k, GF=GF, t=t)
-    print(f"With {t+1} errors -> success={ok_bad}, result={recovered_bad}, pos={pos_bad}")
-
-    # 3. בדיקת מפענח Sudan על אותו מקרה של 3 שגיאות
-    candidates = sudan_list_decode(
-        corrupted_bad,
-        alpha=alpha,
-        k=k,
-        GF=GF,
-        max_y_deg=2,
-        D=4,
-        max_distance=3,
-    )
-    print("Sudan candidates for 3 errors:", [p.coefficients(order="asc") for p in candidates])
+    found = []
+    for q_vec in basis:
+        for msg in _find_roots_from_q(q_vec, monomials, k, q):
+            if hamming_distance(encode_message(msg, points, q), received) <= radius:
+                if msg not in found:
+                    found.append(msg)
+    return found

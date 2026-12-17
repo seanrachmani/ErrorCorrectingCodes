@@ -1,46 +1,34 @@
-# מיני-פרויקט: קודי Reed–Solomon, פענוח Berlekamp–Welch ופענוח רשימה Sudan
+# Mini-Project: Reed–Solomon Codes, Berlekamp–Welch Decoding, and Sudan List Decoding
 
-מימוש של מקודד ומפענחי Reed–Solomon מעל שדות סופיים ($\mathbb{F}_q$) בפייתון באמצעות `galois` ו-`numpy`, הכולל השוואה בין **פענוח יחיד (Berlekamp–Welch)** לבין **פענוח רשימה (Sudan)**, בדיקות אימות והרצת ניסויים על תצורות פרמטרים שונות.
-
----
-
-## מבנה הפרויקט
-
-* **`rs_core.py`** — קידוד הודעות פולינומיאליות מדרגה קטנה מ-$k$ על וקטור נקודות $\alpha \in \mathbb{F}_q^n$, חישוב מרחק המינג (`hamming_distance`) והזרקת שגיאות (`inject_errors`).
-* **`decoders.py`** — פותרי מערכות לינאריות ומרחב אפס מעל $\mathbb{F}_q$ (`_solve_linear_gf`, `_nullspace_basis_gf`), מפענח **Berlekamp–Welch** (`berlekamp_welch_decode`) ומפענח רשימה **Sudan** (`sudan_list_decode`).
-* **`validation.py`** — סקריפט בדיקות מול מפענח סורק (`brute_force_decode`) על קודים קטנים.
-* **`experiments.py`** — הרצת ניסויי שגיאות והשוואה בין תצורות שונות ($q, n, k, D$, מספר שגיאות), שמירת קובצי CSV והפקת גרף.
-* **`experiment_results.csv` ו-`decoding_comparison.png`** — תוצאות סריקת השגיאות (`0`–`4`) והגרף עבור התצורה הבסיסית $\mathbb{F}_{11}, n=7, k=2$[cite: 1].
-* **`multi_config_results.csv`** — תוצאות ההשוואה בין מספר תצורות פרמטרים שונות.
+A pure-Python implementation (with no external library dependencies) of a Reed–Solomon encoder and decoders over prime fields ($\mathbb{F}_q$), comparing **unique decoding (Berlekamp–Welch)** and **list decoding (Sudan)**, validating against exhaustive search, and running experiments across parameter configurations.
 
 ---
 
-## עקרונות הפענוח
+## Project Structure
 
-עבור קוד Reed–Solomon באורך בלוק $n$, ממד $k$ ושדה $\mathbb{F}_q$:
-* המרחק המינימלי של הקוד הוא $d = n - k + 1$.
-* גבול הפענוח היחיד של Berlekamp–Welch הוא:
+- **`rs_core.py`** — Encoding polynomial messages of degree less than $k$ over evaluation points $\alpha \in \mathbb{F}_q^n$ (`encode_message`, `eval_poly`), computing Hamming distance (`hamming_distance`), injecting controlled errors (`inject_errors`), and input validation (`is_prime`, `check_symbols`, `check_code_params`).
+- **`decoders.py`** — Modular arithmetic, linear system solving, and nullspace computation over $\mathbb{F}_q$ (`mod_inv`, `solve_linear_system_gf`, `nullspace_basis_gf`), polynomial operations (`poly_add`, `poly_mul`, `poly_divmod`), **Berlekamp–Welch** unique decoder (`berlekamp_welch_decode`), and **Sudan** list decoder (`sudan_list_decode`).
+- **`validation.py`** — Validation helpers comparing decoders against a brute-force reference decoder (`brute_force_decode`, `compare_unique_decoder`, `compare_list_decoder`) on small code parameters.
+- **`experiments.py`** — Error-level sweeps and multi-configuration comparisons ($q, n, k$, error counts, and list radii), exporting summary metrics to CSV (`save_rows_to_csv`, `run_sweep`, `run_multi_config_experiments`).
+- **`experiment_results.csv` and `multi_config_results.csv`** — Result tables from single-configuration error sweeps and multi-configuration comparisons.
+
+---
+
+## Decoding Principles
+
+For a Reed–Solomon code with block length $n$, dimension $k$, and prime field $\mathbb{F}_q$:
+- The minimum distance of the code is $d = n - k + 1$.
+- The guaranteed unique decoding radius for Berlekamp–Welch is:
   $$t = \left\lfloor \frac{n - k}{2} \right\rfloor$$
-* **Berlekamp–Welch** פותר מערכת לינארית מעל $\mathbb{F}_q$ למציאת מונה $N(x)$ ומכנה שגיאה $E(x)$ ומשחזר את $f(x)$ כאשר מספר השגיאות עד $t$.
-* **Sudan List Decoding** בונה פולינום דו-משתני $Q(x, y) \neq 0$ במשקל מונומים $a + b(k-1) \le D$ המתאפס בנקודות $(\alpha_i, y_i)$, ומאתר פולינומי מועמדים $f(x)$ מדרגה $< k$ המקיימים $Q(x, f(x)) = 0$ וברדיוס המרחק המוגדר, גם מעבר לגבול $t$.
+- **Berlekamp–Welch** solves a linear system over $\mathbb{F}_q$ for a numerator polynomial $N(x) = f(x)E(x)$ and an error-locator polynomial $E(x)$, divides the polynomials, and recovers $f(x)$ when the number of errors is at most $t$.
+- **Sudan List Decoding** (with multiplicity $m = 1$) constructs a non-zero bivariate polynomial $Q(x, y)$ with weighted monomial degree $a + b(k - 1) \le D$ vanishing at all received pairs $(x_i, y_i)$ from the nullspace, finds candidate polynomials $f(x)$ of degree $< k$ satisfying $Q(x, f(x)) = 0$ identically, and filters candidates by Hamming distance to the received word.
 
 ---
 
-## הרצה
+## Running the Code
+
+Verify module imports and run the baseline experiment script:
 
 ```bash
-python rs_core.py
-python decoders.py
-python validation.py
+python -c "import rs_core, decoders, validation, experiments; print('All modules imported cleanly!')"
 python experiments.py
-```
-
----
-
-## תוצאות וממצאים עיקריים
-
-* **תצורת בסיס ($\mathbb{F}_{11}, n=7, k=2$, $t=2$) — `experiment_results.csv` ו-`decoding_comparison.png`:** ב-`0` עד `2` שגיאות שני המפענחים משחזרים ב-`100%` עם גודל רשימה ממוצע `1.00`, וב-`3`–`4` שגיאות בהרצה זו (`D=4` עם דגימה מצומצמת של מרחב האפס) שיעור ההצלחה הוא `0%` (`avg_list_size = 0.00`)[cite: 1].
-* **השוואת תצורות — `multi_config_results.csv`:**
-  * מעבר לגבול $t$ מבליט את ההבדל בין פענוח יחיד לפענוח רשימה (למשל `100%` הצלחה של Sudan ב-`3` שגיאות ב-`GF11_n7_k2_D3` וב-`GF13_n8_k3_D4` עם `avg_list_size ≈ 1.13`, לעומת `0%` ב-Berlekamp–Welch).
-  * שינוי `D` ב-Sudan משפיע על גודל מרחב האפס ודרגת הפולינום; עם דגימה מצומצמת של וקטורים ממרחב האפס, ערך גבוה יותר (`D=4` מול `D=3` על $\mathbb{F}_{11}, n=7, k=2$) עשוי לפספס צירופים מאפסים.
-  * הגדלת $k$ לאותו $n$ מקטינה את היתירות ואת $t$ (למשל $k=4, n=7 \implies t=1$) ומגבירה את הדרישה לנקודות הסכמה.

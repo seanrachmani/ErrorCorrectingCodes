@@ -1,93 +1,116 @@
-import itertools
-import time
-import galois
-from rs_core import encode, hamming_distance, inject_errors
-from decoders import berlekamp_welch_decode, sudan_list_decode
+"""Brute-force reference decoder and validation helpers over a prime field F_q.
+
+This module uses pure Python and standard-library `itertools.product` so that
+every step is transparent and easy to follow without external dependencies.
+It serves as a small-scale ground-truth oracle to verify decoders against all
+possible message polynomials of degree < k.
+"""
+
+from itertools import product
+
+from rs_core import (
+    check_code_params,
+    check_symbols,
+    encode_message,
+    hamming_distance,
+)
 
 
-def brute_force_decode(received, alpha, k: int, GF, max_distance: int):
+def iter_all_messages(k, q):
+    """Yield every possible message list of length k with entries in [0, q - 1].
+
+    Each message [a_0, a_1, ..., a_{k-1}] represents a polynomial
+    f(x) = a_0 + a_1*x + ... + a_{k-1}*x^{k-1} (mod q) of degree at most k - 1.
+    Total number of messages is q**k, so this brute-force enumeration is only
+    practical for small (q, k).
     """
-    מפענח ייחוס (Brute-Force): סורק את כל הפולינומים האפשריים מדרגה < k
-    מעל GF ומחזיר את כל אלה שמרחק המינג שלהם מ-received הוא <= max_distance.
+    check_symbols([q - 1], q)
+    if not isinstance(k, int) or isinstance(k, bool) or k < 1:
+        raise ValueError("k must be a positive integer")
+
+    # itertools.product(range(q), repeat=k) generates all k-tuples over 0..q-1
+    # in lexicographical order, e.g., for q=2, k=2: (0,0), (0,1), (1,0), (1,1).
+    for tup in product(range(q), repeat=k):
+        yield list(tup)
+
+
+def brute_force_decode(received, points, k, q, max_errors):
+    """Return all message polynomials within Hamming distance <= max_errors.
+
+    Parameters:
+    - received: received word of length n over F_q.
+    - points: n distinct evaluation points in F_q.
+    - k: message length (polynomial degree < k).
+    - q: prime field size.
+    - max_errors: non-negative integer radius for candidate matching.
+
+    Returns a list of matching message lists (in enumeration order).
     """
-    q = int(GF.order)
+    check_code_params(points, k, q)
+    check_symbols(received, q)
+    if len(received) != len(points):
+        raise ValueError("received must have the same length as points")
+    if not isinstance(max_errors, int) or isinstance(max_errors, bool) or max_errors < 0:
+        raise ValueError("max_errors must be a non-negative integer")
+
     matches = []
-
-    for coeffs in itertools.product(range(q), repeat=k):
-        poly = galois.Poly(list(coeffs), field=GF, order="asc")
-        if hamming_distance(poly(alpha), received) <= max_distance:
-            matches.append(poly)
-
+    for msg in iter_all_messages(k, q):
+        # Re-encode the candidate message to obtain its codeword over `points`,
+        # then check whether it differs from `received` in at most `max_errors` positions.
+        codeword = encode_message(msg, points, q)
+        if hamming_distance(codeword, received) <= max_errors:
+            matches.append(msg)
     return matches
 
 
-def validate_on_small_code(
-    q: int = 7,
-    n: int = 5,
-    k: int = 2,
-    trials_per_msg: int = 1,
-    max_msgs: int = 10,
-):
+def compare_unique_decoder(unique_decode_fn, received, points, k, q, t):
+    """Compare a unique decoder (expected to return a message list or None)
+    against brute-force search within radius `t`.
+
+    Returns a dict describing whether the decoder matches brute-force ground truth.
     """
-    מריץ בדיקת אימות מהירה על קוד קטן מול Brute-Force.
+    bf_matches = brute_force_decode(received, points, k, q, t)
+    decoded = unique_decode_fn(received, points, k, q, t)
+
+    # When there is at most one match within radius t (which is guaranteed for
+    # Reed-Solomon whenever 2*t < n - k + 1), the expected unique output is that
+    # single message, or None if no message lies within distance t.
+    if len(bf_matches) == 0:
+        expected = None
+    elif len(bf_matches) == 1:
+        expected = bf_matches[0]
+    else:
+        # If multiple codewords fall inside radius t (only possible when t is
+        # larger than the unique decoding radius), any of those valid matches
+        # is still within radius t, though unique decoding is ambiguous.
+        expected = bf_matches
+
+    is_match = (decoded == expected) if isinstance(expected, list) or expected is None else (decoded == expected)
+    return {
+        "ok": is_match,
+        "decoded": decoded,
+        "expected": expected,
+        "bf_matches": bf_matches,
+    }
+
+
+def compare_list_decoder(list_decode_fn, received, points, k, q, radius):
+    """Compare a list decoder (expected to return a list of message lists)
+    against all brute-force matches within `radius`.
+
+    Order of returned candidates does not change the mathematical set of decoded
+    polynomials, so we compare canonical tuples sorted deterministically.
     """
-    start_t = time.time()
-    GF = galois.GF(q)
-    alpha = GF(list(range(n)))
-    t = (n - k) // 2
+    bf_matches = brute_force_decode(received, points, k, q, radius)
+    list_matches = list_decode_fn(received, points, k, q, radius)
 
-    bw_ok_count = 0
-    bw_total_count = 0
+    # Convert inner lists to tuples so they are hashable and can be sorted/compared
+    # as sets/multisets without depending on list ordering.
+    bf_set = sorted(tuple(m) for m in bf_matches)
+    got_set = sorted(tuple(m) for m in list_matches)
 
-    sudan_found_orig_count = 0
-    sudan_total_count = 0
-
-    all_msgs = list(itertools.product(range(q), repeat=k))[:max_msgs]
-
-    for seed_idx, msg in enumerate(all_msgs):
-        msg_list = list(msg)
-        orig_poly = galois.Poly(msg_list, field=GF, order="asc")
-        codeword = encode(msg_list, alpha, GF)
-
-        # 1. בדיקת Berlekamp-Welch עבור עד t שגיאות
-        for err_cnt in range(t + 1):
-            for rep in range(trials_per_msg):
-                bw_total_count += 1
-                corrupted, _ = inject_errors(
-                    codeword, num_errors=err_cnt, GF=GF, seed=1000 + seed_idx * 10 + rep
-                )
-                ok, rec = berlekamp_welch_decode(corrupted, alpha, k=k, GF=GF, t=t)
-                if ok and rec == orig_poly:
-                    bw_ok_count += 1
-
-        # 2. בדיקת Sudan עבור t + 1 שגיאות מול Brute-Force
-        for rep in range(trials_per_msg):
-            sudan_total_count += 1
-            corrupted, _ = inject_errors(
-                codeword, num_errors=t + 1, GF=GF, seed=5000 + seed_idx * 10 + rep
-            )
-            bf_matches = brute_force_decode(corrupted, alpha, k=k, GF=GF, max_distance=t + 1)
-            sudan_cands = sudan_list_decode(
-                corrupted,
-                alpha=alpha,
-                k=k,
-                GF=GF,
-                max_y_deg=2,
-                D=2,
-                max_distance=t + 1,
-            )
-
-            bf_set = {tuple(int(c) for c in p.coefficients(order="asc")) for p in bf_matches}
-            sudan_set = {tuple(int(c) for c in p.coefficients(order="asc")) for p in sudan_cands}
-
-            if tuple(msg_list) in sudan_set and sudan_set.issubset(bf_set):
-                sudan_found_orig_count += 1
-
-    elapsed = time.time() - start_t
-    print(f"Code: GF({q}), n={n}, k={k}, t={t} | tested {len(all_msgs)} msgs in {elapsed:.2f}s")
-    print(f"Berlekamp-Welch (<= {t} errors): {bw_ok_count}/{bw_total_count} passed")
-    print(f"Sudan list decoder ({t + 1} errors): {sudan_found_orig_count}/{sudan_total_count} passed")
-
-
-if __name__ == "__main__":
-    validate_on_small_code(q=7, n=5, k=2, trials_per_msg=1, max_msgs=10)
+    return {
+        "ok": bf_set == got_set,
+        "got": [list(t) for t in got_set],
+        "expected": [list(t) for t in bf_set],
+    }
