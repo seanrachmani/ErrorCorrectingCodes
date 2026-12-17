@@ -27,7 +27,7 @@ For a Reed–Solomon code with block length $n$, dimension $k$, and prime field 
 
 ## Running the Code
 
-Verify module imports and run the baseline experiment script:
+Verify module imports and run the baseline experiment script from the PyCharm terminal:
 
 ```bash
 python -c "import rs_core, decoders, validation, experiments; print('All modules imported cleanly!')"
