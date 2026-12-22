@@ -6,6 +6,7 @@ from encoder import check_input, encode, hamming
 
 def berlekamp_welch(received, points, k, q, t):
     """Return k coefficients or None (FAIL). Raise ValueError outside the bound."""
+    #to make sure we can uniquely decode the Polynomial
     check_input(received, points, k, q, t)
     if 2 * t > len(points) - k:
         raise ValueError("Unsupported unique radius: need 2*t <= n-k")
